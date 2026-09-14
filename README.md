@@ -167,6 +167,23 @@ In the 9router dashboard, open **Proxy Pools** and add a pool:
 
 - **Proxy URL:** `https://HTTPS_PROXY_USER:HTTPS_PROXY_PASSWORD@HTTPS_PROXY_DOMAIN:443`
 - **Strict proxy:** on, so a failed proxy never falls back to a direct connection.
+- **Active:** on.
+
+Proxy URL format:
+
+```
+https://<user>:<password>@<host>:443
+  │       │       │          │     └─ always 443, Traefik's HTTPS entrypoint
+  │       │       │          └─ HTTPS_PROXY_DOMAIN, e.g. outbound.example.com
+  │       │       └─ HTTPS_PROXY_PASSWORD (or PROXY_PASSWORD if unset)
+  │       └─ HTTPS_PROXY_USER (or PROXY_USER if unset)
+  └─ https: TLS to the proxy itself. Not http:// and not socks5://
+```
+
+Example: `https://3f9a1c0e7b2d4a61:9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a@outbound.example.com:443`
+
+Values from `openssl rand -hex` need no escaping. Any other `@ : / ? #` in the
+user or password must be percent-encoded (`@` → `%40`, `:` → `%3A`).
 
 Press **Test** — it should report this server's IP. Then open the provider
 account that should leave through this server and select the pool. 9router
