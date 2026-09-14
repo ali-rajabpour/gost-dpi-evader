@@ -120,10 +120,20 @@ It stays off until you enable it, and it does not change the mws tunnel.
 
 1. **Create a DNS-only record.** Add an A record for a new subdomain (for
    example `px.example.com`) pointing at this server. If you use Cloudflare,
-   set it to **DNS only (grey cloud)**. Cloudflare's proxy cannot carry an
-   HTTPS proxy, and with the grey cloud TLS ends at your own Traefik, so no
-   third party sees the credentials. This reveals the server's IP for that
-   hostname.
+   set it to **DNS only (grey cloud)**. This reveals the server's IP for that
+   hostname. Behind Cloudflare's proxy (orange cloud) it cannot work:
+
+   - Cloudflare rejects proxy `CONNECT` requests, so the proxy never answers.
+   - Every caller would arrive from a Cloudflare IP, so the IP allowlist could
+     not tell your server from anyone else.
+   - Cloudflare terminates TLS, so it would read the proxy credentials.
+
+   **Why a second hostname?** The mws tunnel's `DOMAIN` is normally
+   orange-clouded, which this proxy cannot be, and one hostname cannot be both.
+   On Traefik's side, a TCP route claims every TLS connection for its
+   hostname, which would also swallow the tunnel's web route. A subdomain is
+   free — it is just one more DNS record. If you only use the HTTPS proxy, the
+   tunnel still needs `DOMAIN` set, but nothing has to point at it.
 2. **Set the environment** in Dokploy and redeploy:
 
    | Var                       | What |
@@ -132,9 +142,10 @@ It stays off until you enable it, and it does not change the mws tunnel.
    | `HTTPS_PROXY_DOMAIN`      | The DNS-only subdomain from step 1. Must differ from `DOMAIN`. |
    | `HTTPS_PROXY_ALLOWED_IPS` | Who may connect: comma-separated IPs or CIDRs, **no spaces** (`203.0.113.10,198.51.100.0/24`). Empty means nobody. |
    | `HTTPS_PROXY_USER`        | Optional. Defaults to `PROXY_USER`. |
-   | `HTTPS_PROXY_PASSWORD`    | Optional. Defaults to `PROXY_PASSWORD`. Separate credentials are recommended, because the mws credentials pass through Cloudflare when `DOMAIN` is proxied. |
+   | `HTTPS_PROXY_PASSWORD`    | Optional. Defaults to `PROXY_PASSWORD`. Separate credentials are recommended: when `DOMAIN` is orange-clouded Cloudflare can read the mws credentials, while these stay off Cloudflare because `HTTPS_PROXY_DOMAIN` is DNS-only. |
+   | `MAX_CONNECTIONS_PER_IP`  | Simultaneous connections allowed from each allowed IP (default `128`). Every allowed IP gets its own budget. |
 
-   `CERT_RESOLVER` and `MAX_CONNECTIONS` apply here too. With
+   `CERT_RESOLVER` and `MAX_CONNECTIONS` (the total for the service) apply here too. With
    `CERT_RESOLVER=letsencrypt`, Traefik requests a certificate for
    `HTTPS_PROXY_DOMAIN` on the first connection.
 
@@ -171,7 +182,12 @@ the 9router side.
   Traefik and is refused — the failure is closed, not open.
 - **Probe resistance.** A caller that gets past the allowlist but sends wrong
   or no credentials receives a plain `404`, not a proxy login prompt.
-- **Connection cap.** At most `MAX_CONNECTIONS` simultaneous connections.
+- **Connection caps.** Each allowed IP may hold at most
+  `MAX_CONNECTIONS_PER_IP` connections, and the service at most
+  `MAX_CONNECTIONS` in total. The allowlist decides *who* gets in; the caps
+  only stop an allowed client from exhausting the server. A busy client like
+  9router opens one connection per in-flight request, so raise the per-IP cap
+  if it starts seeing refused connections.
 - **Toggle.** With `HTTPS_PROXY_ENABLED=false` Traefik does not route to it at
   all.
 
@@ -192,7 +208,8 @@ Its limits:
   Linux capabilities dropped, `no-new-privileges`, and caps of 128 MB memory
   and 64 processes.
 - A failed proxy login gets a plain `404` on both services (probe resistance).
-- Each service accepts at most `MAX_CONNECTIONS` simultaneous connections.
+- Each service accepts at most `MAX_CONNECTIONS` simultaneous connections; the
+  HTTPS proxy also limits each caller IP to `MAX_CONNECTIONS_PER_IP`.
 
 ## Updating
 
@@ -212,6 +229,7 @@ tags: https://hub.docker.com/r/gogost/gost/tags — pin a version rather than
 | Cert renewal fails               | CDN not proxying port 80 to origin (ACME HTTP-01). |
 | `i/o timeout` on client          | DNS not resolving `DOMAIN`; check `/etc/resolv.conf`. |
 | HTTPS proxy: connection closed immediately | Caller IP not in `HTTPS_PROXY_ALLOWED_IPS`, or the list contains spaces. |
+| HTTPS proxy: works, then some requests are refused under load | Caller hit `MAX_CONNECTIONS_PER_IP` or `MAX_CONNECTIONS`; raise it and redeploy. |
 | HTTPS proxy: TLS error / wrong cert | `HTTPS_PROXY_DOMAIN` is orange-clouded in Cloudflare, or its A record does not point at this server. |
 | HTTPS proxy: `404` through the proxy | Wrong `HTTPS_PROXY_USER` / `HTTPS_PROXY_PASSWORD`. |
 | HTTPS proxy: every caller refused | `HTTPS_PROXY_ENABLED` is not `true`, or Traefik stopped sending PROXY protocol (see the comment in `docker-compose.yml`). |

@@ -92,8 +92,12 @@ services:
       - "traefik.tcp.routers.gost-https-proxy.tls.certresolver=${CERT_RESOLVER:-letsencrypt}"
       # First gate: callers outside the allowlist are dropped by Traefik before
       # they reach gost. gost's admission list above is the second gate.
-      - "traefik.tcp.routers.gost-https-proxy.middlewares=gost-https-proxy-allow"
+      # Then each allowed IP gets its own connection budget, so adding a second
+      # allowed server never eats into the first one's. climiter in the command
+      # stays as the ceiling for the whole service.
+      - "traefik.tcp.routers.gost-https-proxy.middlewares=gost-https-proxy-allow,gost-https-proxy-per-ip"
       - "traefik.tcp.middlewares.gost-https-proxy-allow.ipallowlist.sourcerange=${HTTPS_PROXY_ALLOWED_IPS:-127.0.0.1}"
+      - "traefik.tcp.middlewares.gost-https-proxy-per-ip.inflightconn.amount=${MAX_CONNECTIONS_PER_IP:-128}"
       - "traefik.tcp.routers.gost-https-proxy.service=gost-https-proxy"
       - "traefik.tcp.services.gost-https-proxy.loadbalancer.server.port=8081"
       # ponytail: deprecated since Traefik 3.5.2 in favour of a TCP

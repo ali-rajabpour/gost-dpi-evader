@@ -42,8 +42,13 @@ MAX_CONNECTIONS=256
 # WARNING — read before enabling:
 #   * NOT DPI-resistant. Unlike the mws tunnel above, this is a recognisable
 #     proxy on its own hostname. Do not rely on it in censored networks.
-#   * Cloudflare's proxy (orange cloud) cannot carry it. HTTPS_PROXY_DOMAIN must
-#     be a DNS-only (grey cloud) A record, which reveals this server's IP.
+#   * HTTPS_PROXY_DOMAIN must be a DNS-only (grey cloud) A record, which reveals
+#     this server's IP. Behind Cloudflare's proxy (orange cloud) it cannot work:
+#     Cloudflare rejects proxy CONNECT requests, every caller would arrive from
+#     a Cloudflare IP so the allowlist could not tell them apart, and Cloudflare
+#     would read the proxy credentials when it terminates TLS.
+#   * It needs its own hostname, separate from DOMAIN. DOMAIN is orange-clouded
+#     for the tunnel, this one is grey, and one hostname cannot be both.
 #   * Allow only servers you control. Anyone allowed who also holds the
 #     credentials can send traffic out through this server's IP, and can reach
 #     other containers on dokploy-network.
@@ -58,8 +63,14 @@ HTTPS_PROXY_DOMAIN=px.example.com
 # Example: 203.0.113.10,198.51.100.0/24. Empty = nobody.
 HTTPS_PROXY_ALLOWED_IPS=
 
-# Separate credentials for the HTTPS proxy. Recommended: the mws credentials
-# pass through Cloudflare when DOMAIN is proxied, these never do.
+# Maximum simultaneous connections from any one allowed IP. Each allowed IP
+# gets its own budget; MAX_CONNECTIONS above still caps the service in total.
+# One busy client such as 9router opens a connection per in-flight request.
+MAX_CONNECTIONS_PER_IP=128
+
+# Separate credentials for the HTTPS proxy. Recommended: when DOMAIN is
+# orange-clouded, Cloudflare can read the mws credentials; these stay off
+# Cloudflare because HTTPS_PROXY_DOMAIN must be DNS-only.
 # Default to PROXY_USER / PROXY_PASSWORD when unset. Generate: openssl rand -hex 16
 HTTPS_PROXY_USER=
 HTTPS_PROXY_PASSWORD=
