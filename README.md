@@ -9,6 +9,11 @@ nothing but a domain and a few env vars. Traffic leaves your machine as ordinary
 HTTPS to a real domain with a valid Let's Encrypt certificate, so to a DPI box it
 is indistinguishable from you visiting a normal website.
 
+An optional [standard HTTPS proxy](#optional-standard-https-proxy-not-dpi-resistant)
+can be switched on for apps that only understand regular proxies, such as
+[9router](https://github.com/decolua/9router)'s Proxy Pools. It is locked to an
+IP allowlist and is **not** DPI-resistant.
+
 **Author:** Ali Rajabpour Sanati — [Rajabpour.com](https://rajabpour.com)
 
 **License:** MIT — free forever, for everyone. See [LICENSE](LICENSE).
@@ -52,7 +57,11 @@ client (gost)  ──HTTPS/WSS──▶  Traefik (TLS, Let's Encrypt)  ──mws
    | `PROXY_PASSWORD` | Proxy password (`openssl rand -hex 16`)          |
    | `WS_PATH`        | Secret path, leading `/` (`echo "/$(openssl rand -hex 8)"`) |
    | `CERT_RESOLVER`  | `letsencrypt` (default) or empty for a custom cert uploaded via Dokploy UI |
+   | `MAX_CONNECTIONS`| Simultaneous connections allowed per proxy service (default `256`) |
    | `GOST_IMAGE`     | Optional image/tag override                      |
+
+   The `HTTPS_PROXY_*` variables are optional — see
+   [the HTTPS proxy section](#optional-standard-https-proxy-not-dpi-resistant).
 
 3. Point the domain in Dokploy's domain settings to port `8080` (or let the
    labels handle it — they already do).
@@ -89,12 +98,101 @@ flags are needed. Point your app at the local proxy:
 curl -x http://127.0.0.1:8080 https://api.ipify.org   # should show the server IP
 ```
 
+## Optional: standard HTTPS proxy (not DPI-resistant)
+
+Some apps can only use a regular `http://`, `https://` or `socks5://` proxy and
+cannot run a gost client. [9router](https://github.com/decolua/9router)'s Proxy
+Pools are one example. For those, this stack can also publish a standard HTTPS
+proxy, so a server you own can send its traffic out through this server's IP:
+
+```
+allowed server  ──HTTPS proxy──▶  Traefik :443 (TLS, IP allowlist)  ──PROXY protocol──▶  https-proxy
+ e.g. 9router      your subdomain     HostSNI router, conn cap                         :8081 container
+```
+
+> **This is not DPI-resistant.** It is an ordinary proxy on its own hostname,
+> recognisable to anything inspecting the traffic. Use it between servers you
+> control, not to get through censorship — that is what the mws tunnel is for.
+
+It stays off until you enable it, and it does not change the mws tunnel.
+
+### Enable it
+
+1. **Create a DNS-only record.** Add an A record for a new subdomain (for
+   example `px.example.com`) pointing at this server. If you use Cloudflare,
+   set it to **DNS only (grey cloud)**. Cloudflare's proxy cannot carry an
+   HTTPS proxy, and with the grey cloud TLS ends at your own Traefik, so no
+   third party sees the credentials. This reveals the server's IP for that
+   hostname.
+2. **Set the environment** in Dokploy and redeploy:
+
+   | Var                       | What |
+   |---------------------------|------|
+   | `HTTPS_PROXY_ENABLED`     | `true` publishes it through Traefik. `false` (default) keeps it unreachable. |
+   | `HTTPS_PROXY_DOMAIN`      | The DNS-only subdomain from step 1. Must differ from `DOMAIN`. |
+   | `HTTPS_PROXY_ALLOWED_IPS` | Who may connect: comma-separated IPs or CIDRs, **no spaces** (`203.0.113.10,198.51.100.0/24`). Empty means nobody. |
+   | `HTTPS_PROXY_USER`        | Optional. Defaults to `PROXY_USER`. |
+   | `HTTPS_PROXY_PASSWORD`    | Optional. Defaults to `PROXY_PASSWORD`. Separate credentials are recommended, because the mws credentials pass through Cloudflare when `DOMAIN` is proxied. |
+
+   `CERT_RESOLVER` and `MAX_CONNECTIONS` apply here too. With
+   `CERT_RESOLVER=letsencrypt`, Traefik requests a certificate for
+   `HTTPS_PROXY_DOMAIN` on the first connection.
+
+3. **Use it** from an allowed server:
+
+   ```
+   https://HTTPS_PROXY_USER:HTTPS_PROXY_PASSWORD@HTTPS_PROXY_DOMAIN:443
+   ```
+
+   Check it from that server:
+
+   ```bash
+   curl -x "https://USER:PASSWORD@px.example.com:443" https://api.ipify.org   # prints this server's IP
+   ```
+
+### Use it with 9router
+
+In the 9router dashboard, open **Proxy Pools** and add a pool:
+
+- **Proxy URL:** `https://HTTPS_PROXY_USER:HTTPS_PROXY_PASSWORD@HTTPS_PROXY_DOMAIN:443`
+- **Strict proxy:** on, so a failed proxy never falls back to a direct connection.
+
+Press **Test** — it should report this server's IP. Then open the provider
+account that should leave through this server and select the pool. 9router
+only has to be allowed in `HTTPS_PROXY_ALLOWED_IPS`; nothing else changes on
+the 9router side.
+
+### How it is protected
+
+- **IP allowlist, enforced twice.** Traefik drops callers outside
+  `HTTPS_PROXY_ALLOWED_IPS` before they reach gost. Traefik then passes the
+  real caller IP to gost over PROXY protocol, and gost's own admission list
+  checks it again. If that header ever goes missing, every caller looks like
+  Traefik and is refused — the failure is closed, not open.
+- **Probe resistance.** A caller that gets past the allowlist but sends wrong
+  or no credentials receives a plain `404`, not a proxy login prompt.
+- **Connection cap.** At most `MAX_CONNECTIONS` simultaneous connections.
+- **Toggle.** With `HTTPS_PROXY_ENABLED=false` Traefik does not route to it at
+  all.
+
+Its limits:
+
+- Any allowed caller holding the credentials can reach other containers on
+  `dokploy-network`, not only the internet. Allow servers you control only.
+- Certificate transparency logs publish every Let's Encrypt hostname, so
+  expect scanners to find `HTTPS_PROXY_DOMAIN`. The allowlist is what keeps
+  them out.
+
 ## Security notes
 
 - Keep `WS_PATH` and credentials secret — they are the only thing between the
   public internet and an open proxy.
 - Rotate `PROXY_PASSWORD` / `WS_PATH` if leaked; redeploy to apply.
-- The container runs with `no-new-privileges` and a 128 MB memory cap.
+- Both containers run as an unprivileged user with a read-only filesystem, all
+  Linux capabilities dropped, `no-new-privileges`, and caps of 128 MB memory
+  and 64 processes.
+- A failed proxy login gets a plain `404` on both services (probe resistance).
+- Each service accepts at most `MAX_CONNECTIONS` simultaneous connections.
 
 ## Updating
 
@@ -109,7 +207,11 @@ tags: https://hub.docker.com/r/gogost/gost/tags — pin a version rather than
 | 404 from the domain root         | Expected — you must hit `WS_PATH`.                 |
 | Client can't connect             | `path=` matches `WS_PATH` exactly (leading `/`).   |
 | TLS / cert errors                | A record resolves to Dokploy (or CDN proxies to it); cert finished issuing.|
-| Auth failures                    | No `: / @ ? #` in the password (breaks the URL).   |
+| Auth failures                    | No `: / @ ? #` in the password (breaks the URL). A wrong password returns `404`, not `407`. |
 | WebSocket upgrade fails          | CDN WebSocket support not enabled.                 |
 | Cert renewal fails               | CDN not proxying port 80 to origin (ACME HTTP-01). |
 | `i/o timeout` on client          | DNS not resolving `DOMAIN`; check `/etc/resolv.conf`. |
+| HTTPS proxy: connection closed immediately | Caller IP not in `HTTPS_PROXY_ALLOWED_IPS`, or the list contains spaces. |
+| HTTPS proxy: TLS error / wrong cert | `HTTPS_PROXY_DOMAIN` is orange-clouded in Cloudflare, or its A record does not point at this server. |
+| HTTPS proxy: `404` through the proxy | Wrong `HTTPS_PROXY_USER` / `HTTPS_PROXY_PASSWORD`. |
+| HTTPS proxy: every caller refused | `HTTPS_PROXY_ENABLED` is not `true`, or Traefik stopped sending PROXY protocol (see the comment in `docker-compose.yml`). |

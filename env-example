@@ -27,5 +27,39 @@ WS_PATH=/change-this-secret-path
 #               domain name automatically — no resolver needed.
 CERT_RESOLVER=letsencrypt
 
+# Maximum simultaneous connections per proxy service. Extra connections are
+# refused. Raise it if many clients share the proxy.
+MAX_CONNECTIONS=256
+
 # Optional: pin a different GOST image/tag. Defaults to gogost/gost:3.2.6.
 # GOST_IMAGE=gogost/gost:3.2.6
+
+# ─── Optional: standard HTTPS proxy ───────────────────────────────────────────
+#
+# A plain HTTPS proxy at https://USER:PASSWORD@HTTPS_PROXY_DOMAIN:443 for apps
+# that only understand http/https/socks proxies, such as 9router's Proxy Pools.
+#
+# WARNING — read before enabling:
+#   * NOT DPI-resistant. Unlike the mws tunnel above, this is a recognisable
+#     proxy on its own hostname. Do not rely on it in censored networks.
+#   * Cloudflare's proxy (orange cloud) cannot carry it. HTTPS_PROXY_DOMAIN must
+#     be a DNS-only (grey cloud) A record, which reveals this server's IP.
+#   * Allow only servers you control. Anyone allowed who also holds the
+#     credentials can send traffic out through this server's IP, and can reach
+#     other containers on dokploy-network.
+#
+# true = published through Traefik. false = unreachable from the internet.
+HTTPS_PROXY_ENABLED=false
+
+# DNS-only hostname for the HTTPS proxy. Must differ from DOMAIN.
+HTTPS_PROXY_DOMAIN=px.example.com
+
+# Who may connect: comma-separated IPs or CIDRs, no spaces.
+# Example: 203.0.113.10,198.51.100.0/24. Empty = nobody.
+HTTPS_PROXY_ALLOWED_IPS=
+
+# Separate credentials for the HTTPS proxy. Recommended: the mws credentials
+# pass through Cloudflare when DOMAIN is proxied, these never do.
+# Default to PROXY_USER / PROXY_PASSWORD when unset. Generate: openssl rand -hex 16
+HTTPS_PROXY_USER=
+HTTPS_PROXY_PASSWORD=

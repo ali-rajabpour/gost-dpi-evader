@@ -11,13 +11,20 @@ services:
     image: ${GOST_IMAGE:-gogost/gost:3.2.6}
     container_name: gost-tunnel
     restart: unless-stopped
+    # gost is a single static binary that never writes to disk and binds an
+    # unprivileged port, so it needs no root, no capabilities and no writable fs.
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     # Plain multiplexed-websocket listener on a secret path. TLS is handled at
     # the edge by Traefik, so inside the network this speaks cleartext mws.
     # The ?path= means a probe of the bare domain gets nothing — only clients
-    # that know the path can open the tunnel.
-    command: ["-L", "mws://${PROXY_USER}:${PROXY_PASSWORD}@:8080?path=${WS_PATH}"]
+    # that know the path can open the tunnel. probeResist answers a failed
+    # proxy login with a plain 404 instead of a proxy auth challenge.
+    command: ["-L", "mws://${PROXY_USER}:${PROXY_PASSWORD}@:8080?path=${WS_PATH}&climiter=${MAX_CONNECTIONS:-256}&probeResist=code:404"]
     expose:
       - "8080"
     networks:
@@ -26,6 +33,7 @@ services:
       resources:
         limits:
           memory: 128M
+          pids: 64
     logging:
       driver: json-file
       options:
@@ -42,6 +50,57 @@ services:
       # When CERT_RESOLVER is empty, the label above becomes certresolver=
       # (ignored by Traefik) and a custom cert from Dokploy UI is matched by SNI.
       - "traefik.http.services.gost-tunnel.loadbalancer.server.port=8080"
+
+  # Optional standard HTTPS proxy for apps that cannot speak mws (for example
+  # 9router's Proxy Pools). NOT DPI-resistant. Off unless HTTPS_PROXY_ENABLED=true.
+  https-proxy:
+    image: ${GOST_IMAGE:-gogost/gost:3.2.6}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Traefik terminates TLS and prepends a PROXY protocol header; gost unwraps
+    # it before admission and climiter run, so the allowlist checks the real
+    # caller. A connection without the header looks like it came from Traefik
+    # itself and is refused, so a broken header fails closed, not open.
+    # An empty allowlist falls back to 127.0.0.1, which no remote caller has.
+    command: ["-L", "http://${HTTPS_PROXY_USER:-${PROXY_USER}}:${HTTPS_PROXY_PASSWORD:-${PROXY_PASSWORD}}@:8081?proxyProtocol=1&admission=~${HTTPS_PROXY_ALLOWED_IPS:-127.0.0.1}&climiter=${MAX_CONNECTIONS:-256}&probeResist=code:404"]
+    expose:
+      - "8081"
+    networks:
+      - dokploy-network
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          pids: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      # The toggle. With false, Traefik ignores every label below and the
+      # container is unreachable from the internet.
+      - "traefik.enable=${HTTPS_PROXY_ENABLED:-false}"
+      - "traefik.tcp.routers.gost-https-proxy.rule=HostSNI(`${HTTPS_PROXY_DOMAIN:-https-proxy.invalid}`)"
+      - "traefik.tcp.routers.gost-https-proxy.entrypoints=websecure"
+      - "traefik.tcp.routers.gost-https-proxy.tls=true"
+      - "traefik.tcp.routers.gost-https-proxy.tls.certresolver=${CERT_RESOLVER:-letsencrypt}"
+      # First gate: callers outside the allowlist are dropped by Traefik before
+      # they reach gost. gost's admission list above is the second gate.
+      - "traefik.tcp.routers.gost-https-proxy.middlewares=gost-https-proxy-allow"
+      - "traefik.tcp.middlewares.gost-https-proxy-allow.ipallowlist.sourcerange=${HTTPS_PROXY_ALLOWED_IPS:-127.0.0.1}"
+      - "traefik.tcp.routers.gost-https-proxy.service=gost-https-proxy"
+      - "traefik.tcp.services.gost-https-proxy.loadbalancer.server.port=8081"
+      # ponytail: deprecated since Traefik 3.5.2 in favour of a TCP
+      # serversTransport, which labels cannot define (file provider only). Still
+      # honoured by Traefik 3.6; if a future release drops it, gost refuses every
+      # caller (see above) until this moves to a serversTransport.
+      - "traefik.tcp.services.gost-https-proxy.loadbalancer.proxyprotocol.version=2"
 
 # External network created by Dokploy — Traefik lives here and picks up the
 # labels above.
