@@ -134,6 +134,24 @@ It stays off until you enable it, and it does not change the mws tunnel.
    hostname, which would also swallow the tunnel's web route. A subdomain is
    free — it is just one more DNS record. If you only use the HTTPS proxy, the
    tunnel still needs `DOMAIN` set, but nothing has to point at it.
+
+   **Using a Cloudflare Origin certificate? Use a nested subdomain.** Many
+   Dokploy setups upload a Cloudflare Origin wildcard certificate
+   (`*.example.com`) so orange-clouded sites work. That certificate breaks the
+   HTTPS proxy in two ways:
+
+   - Traefik only asks Let's Encrypt for a certificate when no uploaded
+     certificate already covers the hostname. `*.example.com` covers
+     `px.example.com`, so Traefik serves the Origin certificate instead.
+   - Cloudflare Origin certificates are trusted only by Cloudflare's own
+     servers. With the grey cloud your client connects straight to the server,
+     sees that certificate, and rejects it. 9router cannot be told to skip the
+     check.
+
+   A wildcard matches exactly one label, so `*.example.com` does **not** cover
+   `outbound.go.example.com`. Pick a two-level name like that and Traefik gets
+   a normal, publicly trusted Let's Encrypt certificate for it. Without a
+   wildcard certificate on the server, any subdomain works.
 2. **Set the environment** in Dokploy and redeploy:
 
    | Var                       | What |
@@ -248,5 +266,6 @@ tags: https://hub.docker.com/r/gogost/gost/tags — pin a version rather than
 | HTTPS proxy: connection closed immediately | Caller IP not in `HTTPS_PROXY_ALLOWED_IPS`, or the list contains spaces. |
 | HTTPS proxy: works, then some requests are refused under load | Caller hit `MAX_CONNECTIONS_PER_IP` or `MAX_CONNECTIONS`; raise it and redeploy. |
 | HTTPS proxy: TLS error / wrong cert | `HTTPS_PROXY_DOMAIN` is orange-clouded in Cloudflare, or its A record does not point at this server. |
+| HTTPS proxy: certificate not trusted, Let's Encrypt never issues one | A wildcard certificate uploaded to Dokploy (e.g. a Cloudflare Origin `*.example.com`) covers `HTTPS_PROXY_DOMAIN`, so Traefik serves it instead of requesting Let's Encrypt. Use a nested name such as `outbound.go.example.com`, which the wildcard does not match. |
 | HTTPS proxy: `404` through the proxy | Wrong `HTTPS_PROXY_USER` / `HTTPS_PROXY_PASSWORD`. |
 | HTTPS proxy: every caller refused | `HTTPS_PROXY_ENABLED` is not `true`, or Traefik stopped sending PROXY protocol (see the comment in `docker-compose.yml`). |
