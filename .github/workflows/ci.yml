@@ -108,12 +108,12 @@ jobs:
               printf '::error::invalid image reference: %s\n' "$image"
               exit 1
             fi
-            printf '## `%s`\n\n' "$image" >> trivy-summary.md
-            printf '````\n' >> trivy-summary.md
+            printf '### %s\n\n' "$image" >> trivy-summary.md
+            printf '~~~~\n' >> trivy-summary.md
             trivy image --quiet --image-src remote --scanners vuln \
               --severity HIGH,CRITICAL --ignore-unfixed \
               --format table "$image" 2>&1 | tee -a trivy-summary.md
-            printf '````\n\n' >> trivy-summary.md
+            printf '~~~~\n\n' >> trivy-summary.md
             trivy image --quiet --image-src remote --scanners vuln \
               --severity HIGH,CRITICAL --ignore-unfixed \
               --format sarif --output "trivy-results/image-${i}.sarif" "$image"
