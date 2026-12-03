@@ -8,7 +8,7 @@
 
 services:
   gost:
-    image: ${GOST_IMAGE:-gogost/gost:3.2.6}
+    image: ${GOST_IMAGE:-gogost/gost:3.3.3}
     container_name: gost-tunnel
     restart: unless-stopped
     # gost is a single static binary that never writes to disk and binds an
@@ -54,7 +54,7 @@ services:
   # Optional standard HTTPS proxy for apps that cannot speak mws (for example
   # 9router's Proxy Pools). NOT DPI-resistant. Off unless HTTPS_PROXY_ENABLED=true.
   https-proxy:
-    image: ${GOST_IMAGE:-gogost/gost:3.2.6}
+    image: ${GOST_IMAGE:-gogost/gost:3.3.3}
     restart: unless-stopped
     user: "65534:65534"
     read_only: true
