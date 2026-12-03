@@ -101,14 +101,23 @@ jobs:
           i=0
           while read -r image; do
             i=$((i + 1))
+            # Image references came from the checkout, which a pull request can
+            # control. Keep the step summary from being spoofed by a crafted
+            # reference.
+            if ! [[ "$image" =~ ^[A-Za-z0-9._/:@-]+$ ]]; then
+              printf '::error::invalid image reference: %s\n' "$image"
+              exit 1
+            fi
             printf '## `%s`\n\n' "$image" >> trivy-summary.md
+            printf '````\n' >> trivy-summary.md
             trivy image --quiet --image-src remote --scanners vuln \
               --severity HIGH,CRITICAL --ignore-unfixed \
-              --format table "$image" 2>&1 | tee -a trivy-summary.md || true
+              --format table "$image" 2>&1 | tee -a trivy-summary.md
+            printf '````\n\n' >> trivy-summary.md
             trivy image --quiet --image-src remote --scanners vuln \
               --severity HIGH,CRITICAL --ignore-unfixed \
-              --format sarif --output "trivy-results/image-${i}.sarif" "$image" || true
-            printf '\n' >> trivy-summary.md
+              --format sarif --output "trivy-results/image-${i}.sarif" "$image"
+            test -s "trivy-results/image-${i}.sarif"
           done < images.txt
           cat trivy-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Trivy results
